@@ -17,27 +17,39 @@ mod tests {
 
     #[test]
     fn test_spend_action_equality() {
-        let a = LedgerAction::Spend { category: "thinking".to_string() };
-        let b = LedgerAction::Spend { category: "thinking".to_string() };
+        let a = LedgerAction::Spend {
+            category: "thinking".to_string(),
+        };
+        let b = LedgerAction::Spend {
+            category: "thinking".to_string(),
+        };
         assert_eq!(a, b);
     }
 
     #[test]
     fn test_spend_action_inequality() {
-        let a = LedgerAction::Spend { category: "thinking".to_string() };
-        let b = LedgerAction::Spend { category: "moving".to_string() };
+        let a = LedgerAction::Spend {
+            category: "thinking".to_string(),
+        };
+        let b = LedgerAction::Spend {
+            category: "moving".to_string(),
+        };
         assert_ne!(a, b);
     }
 
     #[test]
     fn test_transfer_action() {
-        let action = LedgerAction::Transfer { to: "bob".to_string() };
+        let action = LedgerAction::Transfer {
+            to: "bob".to_string(),
+        };
         assert!(matches!(action, LedgerAction::Transfer { to } if to == "bob"));
     }
 
     #[test]
     fn test_receive_action() {
-        let action = LedgerAction::Receive { from: "alice".to_string() };
+        let action = LedgerAction::Receive {
+            from: "alice".to_string(),
+        };
         assert!(matches!(action, LedgerAction::Receive { from } if from == "alice"));
     }
 
@@ -62,10 +74,16 @@ mod tests {
     #[test]
     fn test_action_serde_roundtrip() {
         let actions = vec![
-            LedgerAction::Spend { category: "thinking".to_string() },
+            LedgerAction::Spend {
+                category: "thinking".to_string(),
+            },
             LedgerAction::Earn,
-            LedgerAction::Transfer { to: "bob".to_string() },
-            LedgerAction::Receive { from: "alice".to_string() },
+            LedgerAction::Transfer {
+                to: "bob".to_string(),
+            },
+            LedgerAction::Receive {
+                from: "alice".to_string(),
+            },
             LedgerAction::HabitDecay,
             LedgerAction::NoveltyAdjust,
         ];
@@ -76,7 +94,9 @@ mod tests {
 
     #[test]
     fn test_action_clone() {
-        let action = LedgerAction::Spend { category: "test".to_string() };
+        let action = LedgerAction::Spend {
+            category: "test".to_string(),
+        };
         let cloned = action.clone();
         assert_eq!(action, cloned);
     }

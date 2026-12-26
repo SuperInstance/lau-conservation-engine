@@ -32,7 +32,15 @@ impl ConservationLaw {
     /// Calculate expected total: gamma + H + C - alpha * ln(V)
     /// When V is 0 or 1, ln(V) term is 0 (no novelty cost for no variety)
     pub fn expected_total(&self, v: f64) -> f64 {
-        let ln_v = if v > 0.0 && v.is_finite() { v.ln() } else { 0.0 };
+        // No variety carries no cost. A negative, NaN or infinite V is
+        // impossible, and gives NaN so that the check cannot pass.
+        let ln_v = if v == 0.0 {
+            0.0
+        } else if v > 0.0 && v.is_finite() {
+            v.ln()
+        } else {
+            f64::NAN
+        };
         self.gamma + self.h + self.c - self.alpha * ln_v
     }
 
@@ -40,7 +48,7 @@ impl ConservationLaw {
     pub fn verify(&self, v: f64, measured_total: f64) -> ConservationResult {
         let expected = self.expected_total(v);
         let delta = (measured_total - expected).abs();
-        let holds = delta <= self.tolerance;
+        let holds = delta.is_finite() && self.tolerance.is_finite() && delta <= self.tolerance;
         ConservationResult {
             holds,
             expected,
@@ -157,7 +165,7 @@ mod tests {
             tolerance: 0.001,
         };
         let result = law.verify(-1.0, 115.0);
-        assert!(result.holds); // ln of negative treated as 0
+        assert!(!result.holds); // ln of a negative variety is not defined
     }
 
     #[test]

@@ -1,8 +1,9 @@
 [package]
 name = "lau-conservation-engine"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Runtime conservation law verifier — continuously tracks energy flow and verifies γ + H = C − α·ln(V)"
+description = "Per-agent energy accounts with a history log, and a check of total balance against gamma + h + c - alpha*ln(entropy of spending categories)"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/"]
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-conservation-engine"
 

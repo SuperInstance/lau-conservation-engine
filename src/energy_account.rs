@@ -4,6 +4,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Per-agent energy tracking.
+/// Amounts must be finite and zero or more.
+pub(crate) fn check(x: f64) -> Result<(), ConservationError> {
+    if !x.is_finite() {
+        Err(ConservationError::NotFinite)
+    } else if x < 0.0 {
+        Err(ConservationError::NegativeAmount)
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnergyAccount {
     pub agent_id: String,
@@ -12,7 +23,7 @@ pub struct EnergyAccount {
     pub earned: f64,
     pub habits: HashMap<String, f64>,
     pub novelty_factor: f64,
-    #[serde(skip)]
+    #[serde(default)]
     category_tracker: NoveltyTracker,
 }
 
@@ -30,8 +41,9 @@ impl EnergyAccount {
     }
 
     pub fn spend(&mut self, amount: f64, category: &str) -> Result<(), ConservationError> {
-        if amount < 0.0 {
-            return Err(ConservationError::NegativeAmount);
+        check(amount)?;
+        if !self.balance().is_finite() || !(self.spent + amount).is_finite() {
+            return Err(ConservationError::NotFinite);
         }
         if amount > self.balance() {
             return Err(ConservationError::InsufficientFunds {
@@ -44,23 +56,47 @@ impl EnergyAccount {
         Ok(())
     }
 
-    pub fn earn(&mut self, amount: f64) {
+    pub fn earn(&mut self, amount: f64) -> Result<(), ConservationError> {
+        self.can_earn(amount)?;
         self.earned += amount;
+        Ok(())
     }
 
     pub fn balance(&self) -> f64 {
         self.budget + self.earned - self.spent
     }
 
-    pub fn update_habit(&mut self, name: &str, cost: f64) {
+    pub fn update_habit(&mut self, name: &str, cost: f64) -> Result<(), ConservationError> {
+        check(cost)?;
         self.habits.insert(name.to_string(), cost);
+        Ok(())
     }
 
     pub fn decay_habits(&mut self, rate: f64) {
         for cost in self.habits.values_mut() {
             // Unused pathways get pruned: cost increases slightly
-            *cost += rate * *cost;
+            let next = *cost + rate * *cost;
+            // A rate that would give a negative or non-finite cost is ignored.
+            if next.is_finite() && next >= 0.0 {
+                *cost = next;
+            }
         }
+    }
+
+    fn can_earn(&self, amount: f64) -> Result<(), ConservationError> {
+        check(amount)?;
+        if !(self.earned + amount).is_finite() || !(self.balance() + amount).is_finite() {
+            return Err(ConservationError::NotFinite);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn categories(&self) -> &HashMap<String, u64> {
+        &self.category_tracker.categories
+    }
+
+    pub(crate) fn check_receive(&self, amount: f64) -> Result<(), ConservationError> {
+        self.can_earn(amount)
     }
 
     pub fn calculate_novelty(&self) -> f64 {
@@ -113,7 +149,10 @@ mod tests {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
         let result = account.spend(-5.0, "thinking");
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), ConservationError::NegativeAmount));
+        assert!(matches!(
+            result.unwrap_err(),
+            ConservationError::NegativeAmount
+        ));
     }
 
     #[test]
@@ -126,7 +165,7 @@ mod tests {
     #[test]
     fn test_earn_basic() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.earn(25.0);
+        account.earn(25.0).unwrap();
         assert_eq!(account.earned, 25.0);
         assert_eq!(account.balance(), 125.0);
     }
@@ -135,14 +174,14 @@ mod tests {
     fn test_earn_after_spend() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
         account.spend(50.0, "thinking").unwrap();
-        account.earn(25.0);
+        account.earn(25.0).unwrap();
         assert_eq!(account.balance(), 75.0);
     }
 
     #[test]
     fn test_balance_calculation() {
         let mut account = EnergyAccount::new("a".to_string(), 200.0);
-        account.earn(50.0);
+        account.earn(50.0).unwrap();
         account.spend(30.0, "thinking").unwrap();
         account.spend(20.0, "moving").unwrap();
         // budget + earned - spent = 200 + 50 - 50 = 200
@@ -152,22 +191,22 @@ mod tests {
     #[test]
     fn test_update_habit() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.update_habit("routine1", 5.0);
+        account.update_habit("routine1", 5.0).unwrap();
         assert_eq!(account.habits.get("routine1"), Some(&5.0));
     }
 
     #[test]
     fn test_update_habit_overwrite() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.update_habit("routine1", 5.0);
-        account.update_habit("routine1", 3.0);
+        account.update_habit("routine1", 5.0).unwrap();
+        account.update_habit("routine1", 3.0).unwrap();
         assert_eq!(account.habits.get("routine1"), Some(&3.0));
     }
 
     #[test]
     fn test_decay_habits() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.update_habit("routine1", 10.0);
+        account.update_habit("routine1", 10.0).unwrap();
         account.decay_habits(0.1); // 10% increase
         assert!((account.habits.get("routine1").unwrap() - 11.0).abs() < f64::EPSILON);
     }
@@ -175,8 +214,8 @@ mod tests {
     #[test]
     fn test_decay_habits_multiple() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.update_habit("r1", 10.0);
-        account.update_habit("r2", 20.0);
+        account.update_habit("r1", 10.0).unwrap();
+        account.update_habit("r2", 20.0).unwrap();
         account.decay_habits(0.05);
         assert!((account.habits.get("r1").unwrap() - 10.5).abs() < f64::EPSILON);
         assert!((account.habits.get("r2").unwrap() - 21.0).abs() < f64::EPSILON);
@@ -185,7 +224,7 @@ mod tests {
     #[test]
     fn test_decay_habits_zero_rate() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
-        account.update_habit("r1", 10.0);
+        account.update_habit("r1", 10.0).unwrap();
         account.decay_habits(0.0);
         assert_eq!(account.habits.get("r1"), Some(&10.0));
     }
@@ -220,8 +259,8 @@ mod tests {
     fn test_account_serde_roundtrip() {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
         account.spend(10.0, "thinking").unwrap();
-        account.earn(5.0);
-        account.update_habit("routine", 3.0);
+        account.earn(5.0).unwrap();
+        account.update_habit("routine", 3.0).unwrap();
 
         let json = serde_json::to_string(&account).unwrap();
         let deserialized: EnergyAccount = serde_json::from_str(&json).unwrap();
@@ -247,7 +286,7 @@ mod tests {
         let mut account = EnergyAccount::new("a".to_string(), 50.0);
         account.spend(40.0, "first").unwrap();
         assert_eq!(account.balance(), 10.0);
-        account.earn(50.0);
+        account.earn(50.0).unwrap();
         assert_eq!(account.balance(), 60.0);
         account.spend(30.0, "second").unwrap();
         assert_eq!(account.balance(), 30.0);

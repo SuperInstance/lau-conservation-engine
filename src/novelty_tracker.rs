@@ -15,7 +15,8 @@ impl NoveltyTracker {
     }
 
     pub fn record(&mut self, category: &str) {
-        *self.categories.entry(category.to_string()).or_insert(0) += 1;
+        let n = self.categories.entry(category.to_string()).or_insert(0);
+        *n = n.saturating_add(1);
     }
 
     /// Shannon entropy of the category distribution.
@@ -25,7 +26,10 @@ impl NoveltyTracker {
             return 0.0;
         }
 
-        let total: u64 = self.categories.values().sum();
+        let total: u64 = self
+            .categories
+            .values()
+            .fold(0, |a, &b| a.saturating_add(b));
         if total == 0 {
             return 0.0;
         }

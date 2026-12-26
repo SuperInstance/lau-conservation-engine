@@ -36,9 +36,14 @@ impl ConservationLedger {
         }
     }
 
-    pub fn create_account(&mut self, agent_id: &str, budget: f64) {
+    pub fn create_account(&mut self, agent_id: &str, budget: f64) -> Result<(), ConservationError> {
+        energy_account::check(budget)?;
+        if self.accounts.contains_key(agent_id) {
+            return Err(ConservationError::AccountExists(agent_id.to_string()));
+        }
         let account = EnergyAccount::new(agent_id.to_string(), budget);
         self.accounts.insert(agent_id.to_string(), account);
+        Ok(())
     }
 
     pub fn spend(
@@ -73,7 +78,7 @@ impl ConservationLedger {
             .get_mut(agent_id)
             .ok_or_else(|| ConservationError::AgentNotFound(agent_id.to_string()))?;
 
-        account.earn(amount);
+        account.earn(amount)?;
 
         self.history.push(LedgerEntry {
             timestamp: self.tick_counter,
@@ -86,15 +91,8 @@ impl ConservationLedger {
         Ok(())
     }
 
-    pub fn transfer(
-        &mut self,
-        from: &str,
-        to: &str,
-        amount: f64,
-    ) -> Result<(), ConservationError> {
-        if amount < 0.0 {
-            return Err(ConservationError::NegativeAmount);
-        }
+    pub fn transfer(&mut self, from: &str, to: &str, amount: f64) -> Result<(), ConservationError> {
+        energy_account::check(amount)?;
 
         if !self.accounts.contains_key(from) {
             return Err(ConservationError::AgentNotFound(from.to_string()));
@@ -104,21 +102,22 @@ impl ConservationLedger {
         }
 
         {
+            if from != to {
+                self.accounts[to].check_receive(amount)?;
+            }
             let from_account = self.accounts.get_mut(from).unwrap();
             from_account.spend(amount, &format!("transfer_to_{}", to))?;
         }
 
         {
             let to_account = self.accounts.get_mut(to).unwrap();
-            to_account.earn(amount);
+            to_account.earn(amount)?;
         }
 
         self.history.push(LedgerEntry {
             timestamp: self.tick_counter,
             agent_id: from.to_string(),
-            action: LedgerAction::Transfer {
-                to: to.to_string(),
-            },
+            action: LedgerAction::Transfer { to: to.to_string() },
             amount,
             balance_after: self.accounts.get(from).unwrap().balance(),
         });
@@ -141,8 +140,9 @@ impl ConservationLedger {
         // Collect all category usage across accounts for novelty
         let mut tracker = NoveltyTracker::new();
         for account in self.accounts.values() {
-            for name in account.habits.keys() {
-                tracker.record(name);
+            for (name, &count) in account.categories() {
+                let total = tracker.categories.entry(name.clone()).or_insert(0);
+                *total = total.saturating_add(count);
             }
         }
 
@@ -197,8 +197,7 @@ impl ConservationLedger {
             .accounts
             .get_mut(agent_id)
             .ok_or_else(|| ConservationError::AgentNotFound(agent_id.to_string()))?;
-        account.update_habit(name, cost);
-        Ok(())
+        account.update_habit(name, cost)
     }
 }
 
@@ -220,7 +219,7 @@ mod tests {
     fn test_ledger_create_account() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("agent-1", 100.0);
+        ledger.create_account("agent-1", 100.0).unwrap();
         assert!(ledger.accounts.contains_key("agent-1"));
         assert_eq!(ledger.accounts.get("agent-1").unwrap().budget, 100.0);
     }
@@ -229,7 +228,7 @@ mod tests {
     fn test_ledger_spend() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("agent-1", 100.0);
+        ledger.create_account("agent-1", 100.0).unwrap();
         ledger.spend("agent-1", 10.0, "thinking").unwrap();
         assert_eq!(ledger.accounts.get("agent-1").unwrap().spent, 10.0);
         assert_eq!(ledger.accounts.get("agent-1").unwrap().balance(), 90.0);
@@ -239,7 +238,7 @@ mod tests {
     fn test_ledger_spend_insufficient() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("agent-1", 5.0);
+        ledger.create_account("agent-1", 5.0).unwrap();
         let result = ledger.spend("agent-1", 10.0, "thinking");
         assert!(result.is_err());
         match result.unwrap_err() {
@@ -263,7 +262,7 @@ mod tests {
     fn test_ledger_earn() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("agent-1", 100.0);
+        ledger.create_account("agent-1", 100.0).unwrap();
         ledger.earn("agent-1", 15.0).unwrap();
         assert_eq!(ledger.accounts.get("agent-1").unwrap().earned, 15.0);
         assert_eq!(ledger.accounts.get("agent-1").unwrap().balance(), 115.0);
@@ -281,8 +280,8 @@ mod tests {
     fn test_ledger_transfer() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         ledger.transfer("alice", "bob", 20.0).unwrap();
         assert_eq!(ledger.accounts.get("alice").unwrap().balance(), 80.0);
         assert_eq!(ledger.accounts.get("bob").unwrap().balance(), 70.0);
@@ -292,8 +291,8 @@ mod tests {
     fn test_ledger_transfer_conservervation() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         let before = ledger.total_in_circulation();
         ledger.transfer("alice", "bob", 20.0).unwrap();
         let after = ledger.total_in_circulation();
@@ -304,8 +303,8 @@ mod tests {
     fn test_ledger_transfer_insufficient() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 10.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 10.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         let result = ledger.transfer("alice", "bob", 20.0);
         assert!(result.is_err());
     }
@@ -314,7 +313,7 @@ mod tests {
     fn test_ledger_transfer_agent_not_found() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
+        ledger.create_account("alice", 100.0).unwrap();
         let result = ledger.transfer("alice", "ghost", 20.0);
         assert!(result.is_err());
         let result2 = ledger.transfer("ghost", "alice", 20.0);
@@ -325,8 +324,8 @@ mod tests {
     fn test_ledger_transfer_negative() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         let result = ledger.transfer("alice", "bob", -10.0);
         assert!(result.is_err());
     }
@@ -335,15 +334,20 @@ mod tests {
     fn test_ledger_history() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         ledger.spend("alice", 10.0, "thinking").unwrap();
         ledger.earn("alice", 5.0).unwrap();
         ledger.spend("bob", 5.0, "moving").unwrap();
 
         let alice_history = ledger.history_for("alice");
         assert_eq!(alice_history.len(), 2);
-        assert_eq!(alice_history[0].action, LedgerAction::Spend { category: "thinking".to_string() });
+        assert_eq!(
+            alice_history[0].action,
+            LedgerAction::Spend {
+                category: "thinking".to_string()
+            }
+        );
         assert_eq!(alice_history[1].action, LedgerAction::Earn);
 
         let bob_history = ledger.history_for("bob");
@@ -354,25 +358,31 @@ mod tests {
     fn test_ledger_history_includes_transfers() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         ledger.transfer("alice", "bob", 25.0).unwrap();
 
         let alice_history = ledger.history_for("alice");
         assert_eq!(alice_history.len(), 1);
-        assert!(matches!(alice_history[0].action, LedgerAction::Transfer { .. }));
+        assert!(matches!(
+            alice_history[0].action,
+            LedgerAction::Transfer { .. }
+        ));
 
         let bob_history = ledger.history_for("bob");
         assert_eq!(bob_history.len(), 1);
-        assert!(matches!(bob_history[0].action, LedgerAction::Receive { .. }));
+        assert!(matches!(
+            bob_history[0].action,
+            LedgerAction::Receive { .. }
+        ));
     }
 
     #[test]
     fn test_total_in_circulation() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
-        ledger.create_account("b", 50.0);
+        ledger.create_account("a", 100.0).unwrap();
+        ledger.create_account("b", 50.0).unwrap();
         assert_eq!(ledger.total_in_circulation(), 150.0);
         ledger.spend("a", 30.0, "thinking").unwrap();
         assert_eq!(ledger.total_in_circulation(), 120.0);
@@ -382,7 +392,7 @@ mod tests {
     fn test_tick_advances_counter() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.tick();
         ledger.tick();
         // tick_counter is private, but we can check history timestamps
@@ -398,7 +408,7 @@ mod tests {
     fn test_tick_records_habit_decay_and_novelty() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.update_habit("a", "routine1", 5.0).unwrap();
         ledger.tick();
 
@@ -428,7 +438,7 @@ mod tests {
     fn test_ledger_serde_roundtrip() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.spend("a", 10.0, "thinking").unwrap();
 
         let json = serde_json::to_string(&ledger).unwrap();
@@ -441,9 +451,12 @@ mod tests {
     fn test_update_habit_via_ledger() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.update_habit("a", "routine", 5.0).unwrap();
-        assert_eq!(ledger.accounts.get("a").unwrap().habits.get("routine"), Some(&5.0));
+        assert_eq!(
+            ledger.accounts.get("a").unwrap().habits.get("routine"),
+            Some(&5.0)
+        );
     }
 
     #[test]
@@ -458,9 +471,9 @@ mod tests {
     fn test_multiple_accounts_in_circulation() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
-        ledger.create_account("b", 200.0);
-        ledger.create_account("c", 300.0);
+        ledger.create_account("a", 100.0).unwrap();
+        ledger.create_account("b", 200.0).unwrap();
+        ledger.create_account("c", 300.0).unwrap();
         assert_eq!(ledger.total_in_circulation(), 600.0);
     }
 
@@ -468,7 +481,7 @@ mod tests {
     fn test_spend_multiple_categories() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.spend("a", 10.0, "thinking").unwrap();
         ledger.spend("a", 20.0, "moving").unwrap();
         ledger.spend("a", 5.0, "speaking").unwrap();
@@ -480,7 +493,7 @@ mod tests {
     fn test_earn_restores_balance() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
+        ledger.create_account("a", 100.0).unwrap();
         ledger.spend("a", 50.0, "thinking").unwrap();
         assert_eq!(ledger.accounts.get("a").unwrap().balance(), 50.0);
         ledger.earn("a", 25.0).unwrap();
@@ -491,8 +504,8 @@ mod tests {
     fn test_transfer_history_balance_after() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("alice", 100.0);
-        ledger.create_account("bob", 50.0);
+        ledger.create_account("alice", 100.0).unwrap();
+        ledger.create_account("bob", 50.0).unwrap();
         ledger.transfer("alice", "bob", 30.0).unwrap();
 
         let alice_entries = ledger.history_for("alice");
@@ -514,8 +527,8 @@ mod tests {
     fn test_tick_with_multiple_agents() {
         let law = default_law();
         let mut ledger = ConservationLedger::new(law);
-        ledger.create_account("a", 100.0);
-        ledger.create_account("b", 50.0);
+        ledger.create_account("a", 100.0).unwrap();
+        ledger.create_account("b", 50.0).unwrap();
         ledger.tick();
 
         // Should have 2 habit decay + 2 novelty adjust = 4 entries
