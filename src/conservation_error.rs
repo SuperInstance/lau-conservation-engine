@@ -4,9 +4,15 @@ use serde::{Deserialize, Serialize};
 /// Errors from conservation law operations.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ConservationError {
-    InsufficientFunds { needed: f64, available: f64 },
+    InsufficientFunds {
+        needed: f64,
+        available: f64,
+    },
     AgentNotFound(String),
     NegativeAmount,
+    /// An amount, budget or cost was NaN or infinite, or a total would be.
+    NotFinite,
+    AccountExists(String),
     LawViolation(ConservationResult),
 }
 

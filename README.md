@@ -1,8 +1,8 @@
 # lau-conservation-engine
 
-**Runtime conservation-law verifier — continuously tracks energy flow across agents and verifies γ + H = C − α·ln(V).**
+**Per-agent energy accounts with a history log, and a check of whether the total balance equals γ + H + C − α·ln(V), where V is the Shannon entropy of the spending categories.** The check runs when you call it; nothing verifies continuously.
 
-A zero-dependency (beyond `serde`) Rust library that models energy budgets as a double-entry ledger for autonomous agents. Every spend, earn, and transfer is recorded; at any moment you can check whether the system satisfies its governing conservation law.
+A small Rust library (dependencies: `serde`, `serde_json`) that models energy budgets as a ledger for autonomous agents. Every spend, earn, and transfer is recorded; at any moment you can check whether the system satisfies its governing conservation law.
 
 ---
 
@@ -13,17 +13,17 @@ Imagine a colony of autonomous agents, each with an energy budget. They *spend* 
 `lau-conservation-engine` provides:
 
 - **Per-agent energy accounts** — budgets, spending, earning, habit tracking.
-- **A global conservation ledger** — double-entry bookkeeping with full history.
+- **A global conservation ledger** — spends, earns and transfers with a full history.
 - **A parametric conservation law** — `γ + H = C − α·ln(V)` — that ties the observable total energy to the *variety* (Shannon entropy) of the agents' behavioral categories.
-- **Tick-based simulation** — each tick decays unused habits and recalculates novelty factors.
+- **Tick-based simulation** — each tick raises every habit cost by 1% and recalculates novelty factors.
 
 ---
 
 ## Key Idea
 
-The library enforces a single invariant:
+`verify_global()` checks one relation (spending and earning are free to break it):
 
-```
+```text
 measured_total ≈ γ + H + C − α · ln(V)   (within tolerance)
 ```
 
@@ -45,7 +45,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-lau-conservation-engine = "0.1"
+lau-conservation-engine = "0.2"
 ```
 
 Or use `cargo add`:
@@ -80,8 +80,8 @@ fn main() {
     let mut ledger = ConservationLedger::new(law);
 
     // 3. Register agents with their energy budgets
-    ledger.create_account("alice", 60.0);
-    ledger.create_account("bob", 40.0);
+    ledger.create_account("alice", 60.0).unwrap();
+    ledger.create_account("bob", 40.0).unwrap();
 
     // 4. Agents spend and earn
     ledger.spend("alice", 10.0, "thinking").unwrap();
@@ -107,7 +107,7 @@ fn main() {
 
 The immutable governing equation.
 
-```rust
+```rust,ignore
 pub struct ConservationLaw {
     pub gamma: f64,       // energy input rate
     pub h: f64,           // habit energy consumption per tick
@@ -127,7 +127,7 @@ pub struct ConservationLaw {
 
 The central bookkeeping structure.
 
-```rust
+```rust,ignore
 pub struct ConservationLedger {
     pub accounts: HashMap<String, EnergyAccount>,
     pub law: ConservationLaw,
@@ -138,7 +138,7 @@ pub struct ConservationLedger {
 | Method | Description |
 |--------|-------------|
 | `new(law)` | Create an empty ledger |
-| `create_account(id, budget)` | Register an agent |
+| `create_account(id, budget)` | Register an agent; an error if the id exists or the budget is negative or not finite |
 | `spend(id, amount, category)` | Deduct energy; records to history |
 | `earn(id, amount)` | Add energy; records to history |
 | `transfer(from, to, amount)` | Move energy between agents (zero-sum) |
@@ -152,7 +152,7 @@ pub struct ConservationLedger {
 
 Per-agent state.
 
-```rust
+```rust,ignore
 pub struct EnergyAccount {
     pub agent_id: String,
     pub budget: f64,
@@ -167,10 +167,10 @@ pub struct EnergyAccount {
 |--------|-------------|
 | `new(id, budget)` | Create an account |
 | `spend(amount, category)` | Deduct (fails if insufficient or negative) |
-| `earn(amount)` | Add energy |
+| `earn(amount)` | Add energy (fails if negative or not finite) |
 | `balance() → f64` | `budget + earned − spent` |
 | `update_habit(name, cost)` | Set a habit's cost |
-| `decay_habits(rate)` | Multiply all habit costs by `(1 + rate)` — unused pathways get more expensive |
+| `decay_habits(rate)` | Multiply all habit costs by `(1 + rate)` — every habit, used or not |
 | `calculate_novelty() → f64` | Shannon entropy of the agent's category distribution |
 
 ### `NoveltyTracker`
@@ -188,7 +188,7 @@ Shannon entropy calculator for category distributions.
 
 An immutable audit log entry.
 
-```rust
+```rust,ignore
 pub struct LedgerEntry {
     pub timestamp: u64,       // tick number
     pub agent_id: String,
@@ -213,7 +213,7 @@ Enum of all possible ledger events:
 
 The output of a verification check.
 
-```rust
+```rust,ignore
 pub struct ConservationResult {
     pub holds: bool,        // did it pass?
     pub expected: f64,      // what the law predicts
@@ -233,18 +233,20 @@ All the ways operations can fail:
 
 - `InsufficientFunds { needed, available }` — tried to spend more than the balance
 - `AgentNotFound(String)` — referenced an unregistered agent
-- `NegativeAmount` — tried to spend/transfer a negative amount
+- `NegativeAmount` — an amount, budget or habit cost was negative
+- `NotFinite` — it was NaN or infinite, or a total would be
+- `AccountExists(String)` — the id is already registered
 - `LawViolation(ConservationResult)` — conservation law check failed
 
 ---
 
 ## How It Works
 
-### Double-Entry Energy Accounting
+### Energy Accounting
 
 Every agent has a balance computed as:
 
-```
+```text
 balance = budget + earned − spent
 ```
 
@@ -266,7 +268,7 @@ Each call to `tick()`:
 
 1. Increments the global tick counter
 2. For every agent:
-   - **Decays habits**: each habit's cost is multiplied by `(1 + rate)`. This models the idea that unused behavioral pathways become *more expensive* over time — an anti-stagnation mechanism.
+   - **Decays habits**: each habit's cost is multiplied by `(1 + rate)`. Every habit grows, whether it was used or not.
    - **Recalculates novelty**: the agent's `novelty_factor` is updated to reflect the Shannon entropy of its category usage distribution.
    - Records `HabitDecay` and `NoveltyAdjust` entries in the history.
 
@@ -282,7 +284,7 @@ The entire `ConservationLedger` (including all accounts and history) derives `Se
 
 The system's expected total energy is:
 
-```
+```text
 E_expected = γ + H + C − α · ln(V)
 ```
 
@@ -296,7 +298,7 @@ E_expected = γ + H + C − α · ln(V)
 
 The variety metric V is the Shannon entropy of the category distribution across all agents' behaviors:
 
-```
+```text
 V = − Σᵢ pᵢ · ln(pᵢ)
 ```
 
@@ -319,7 +321,7 @@ This creates a natural tension: agents can be efficient (low V) or exploratory (
 
 Given the current measured total `E_measured = Σ balance(agent)` and the variety `V`, the law is satisfied when:
 
-```
+```text
 |E_measured − E_expected| ≤ tolerance
 ```
 
@@ -329,17 +331,17 @@ The `ConservationResult` struct captures all of this, and `explanation()` produc
 
 Habits decay via exponential growth of their cost:
 
-```
+```text
 cost_new = cost_old · (1 + rate)
 ```
 
-This means routines that aren't actively used become progressively more expensive — a mathematical model of "use it or lose it." The decay rate is configurable per tick (default: 0.01, i.e., 1% per tick).
+Every habit cost grows each tick, used or not. `tick()` uses a rate of 0.01 (1% per tick); `decay_habits` takes any rate.
 
 ---
 
 ## Testing
 
-The library includes **105 unit tests** covering:
+The tests cover:
 
 - Account creation, spending, earning, transfers
 - Insufficient funds and negative amount guards
