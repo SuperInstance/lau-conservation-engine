@@ -32,7 +32,11 @@ impl ConservationLaw {
     /// Calculate expected total: gamma + H + C - alpha * ln(V)
     /// When V is 0 or 1, ln(V) term is 0 (no novelty cost for no variety)
     pub fn expected_total(&self, v: f64) -> f64 {
-        let ln_v = if v > 0.0 && v.is_finite() { v.ln() } else { 0.0 };
+        let ln_v = if v > 0.0 && v.is_finite() {
+            v.ln()
+        } else {
+            0.0
+        };
         self.gamma + self.h + self.c - self.alpha * ln_v
     }
 

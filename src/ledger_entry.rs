@@ -35,7 +35,9 @@ mod tests {
         let entry = LedgerEntry {
             timestamp: 2,
             agent_id: "a".to_string(),
-            action: LedgerAction::Spend { category: "thinking".to_string() },
+            action: LedgerAction::Spend {
+                category: "thinking".to_string(),
+            },
             amount: 10.0,
             balance_after: 90.0,
         };
@@ -47,7 +49,9 @@ mod tests {
         let entry = LedgerEntry {
             timestamp: 3,
             agent_id: "alice".to_string(),
-            action: LedgerAction::Transfer { to: "bob".to_string() },
+            action: LedgerAction::Transfer {
+                to: "bob".to_string(),
+            },
             amount: 25.0,
             balance_after: 75.0,
         };
@@ -59,7 +63,9 @@ mod tests {
         let entry = LedgerEntry {
             timestamp: 3,
             agent_id: "bob".to_string(),
-            action: LedgerAction::Receive { from: "alice".to_string() },
+            action: LedgerAction::Receive {
+                from: "alice".to_string(),
+            },
             amount: 25.0,
             balance_after: 125.0,
         };
@@ -71,7 +77,9 @@ mod tests {
         let entry = LedgerEntry {
             timestamp: 42,
             agent_id: "agent-x".to_string(),
-            action: LedgerAction::Spend { category: "computing".to_string() },
+            action: LedgerAction::Spend {
+                category: "computing".to_string(),
+            },
             amount: 33.3,
             balance_after: 66.7,
         };

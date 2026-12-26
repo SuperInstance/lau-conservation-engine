@@ -86,12 +86,7 @@ impl ConservationLedger {
         Ok(())
     }
 
-    pub fn transfer(
-        &mut self,
-        from: &str,
-        to: &str,
-        amount: f64,
-    ) -> Result<(), ConservationError> {
+    pub fn transfer(&mut self, from: &str, to: &str, amount: f64) -> Result<(), ConservationError> {
         if amount < 0.0 {
             return Err(ConservationError::NegativeAmount);
         }
@@ -116,9 +111,7 @@ impl ConservationLedger {
         self.history.push(LedgerEntry {
             timestamp: self.tick_counter,
             agent_id: from.to_string(),
-            action: LedgerAction::Transfer {
-                to: to.to_string(),
-            },
+            action: LedgerAction::Transfer { to: to.to_string() },
             amount,
             balance_after: self.accounts.get(from).unwrap().balance(),
         });
@@ -343,7 +336,12 @@ mod tests {
 
         let alice_history = ledger.history_for("alice");
         assert_eq!(alice_history.len(), 2);
-        assert_eq!(alice_history[0].action, LedgerAction::Spend { category: "thinking".to_string() });
+        assert_eq!(
+            alice_history[0].action,
+            LedgerAction::Spend {
+                category: "thinking".to_string()
+            }
+        );
         assert_eq!(alice_history[1].action, LedgerAction::Earn);
 
         let bob_history = ledger.history_for("bob");
@@ -360,11 +358,17 @@ mod tests {
 
         let alice_history = ledger.history_for("alice");
         assert_eq!(alice_history.len(), 1);
-        assert!(matches!(alice_history[0].action, LedgerAction::Transfer { .. }));
+        assert!(matches!(
+            alice_history[0].action,
+            LedgerAction::Transfer { .. }
+        ));
 
         let bob_history = ledger.history_for("bob");
         assert_eq!(bob_history.len(), 1);
-        assert!(matches!(bob_history[0].action, LedgerAction::Receive { .. }));
+        assert!(matches!(
+            bob_history[0].action,
+            LedgerAction::Receive { .. }
+        ));
     }
 
     #[test]
@@ -443,7 +447,10 @@ mod tests {
         let mut ledger = ConservationLedger::new(law);
         ledger.create_account("a", 100.0);
         ledger.update_habit("a", "routine", 5.0).unwrap();
-        assert_eq!(ledger.accounts.get("a").unwrap().habits.get("routine"), Some(&5.0));
+        assert_eq!(
+            ledger.accounts.get("a").unwrap().habits.get("routine"),
+            Some(&5.0)
+        );
     }
 
     #[test]

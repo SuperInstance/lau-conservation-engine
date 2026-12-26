@@ -113,7 +113,10 @@ mod tests {
         let mut account = EnergyAccount::new("a".to_string(), 100.0);
         let result = account.spend(-5.0, "thinking");
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), ConservationError::NegativeAmount));
+        assert!(matches!(
+            result.unwrap_err(),
+            ConservationError::NegativeAmount
+        ));
     }
 
     #[test]

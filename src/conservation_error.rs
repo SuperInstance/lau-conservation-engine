@@ -20,7 +20,13 @@ mod tests {
             needed: 100.0,
             available: 50.0,
         };
-        assert!(matches!(err, ConservationError::InsufficientFunds { needed: 100.0, available: 50.0 }));
+        assert!(matches!(
+            err,
+            ConservationError::InsufficientFunds {
+                needed: 100.0,
+                available: 50.0
+            }
+        ));
     }
 
     #[test]
